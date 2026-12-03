@@ -2,76 +2,53 @@
 
 ## Variables de Entorno del Servicio Auth
 
-El servicio **Auth** se configura de manera desacoplada mediante variables de entorno adhering a la metodología *Twelve-Factor App*.
+El servicio **Auth** se configura de manera desacoplada mediante variables de entorno, siguiendo la metodología *Twelve-Factor App*.
 
 | Variable | Tipo | Obligatoria | Valor por Defecto | Descripción |
 | :--- | :--- | :--- | :--- | :--- |
-| `NODE_ENV` / `APP_ENV` | String | Sí | `development` | Entorno de ejecución (`development`, `test`, `production`). |
+| `NODE_ENV` | String | No | `development` | Entorno de ejecución (`development`, `test`, `production`). En `production` CORS solo acepta los orígenes de `CORS_ORIGINS`. |
 | `PORT` | Integer | No | `4000` | Puerto TCP de escucha para la API de Auth. |
-| `DATABASE_URL` | String | Sí | — | Cadena de conexión JDBC/PostgreSQL (`postgres://user:pass@host:5432/fmat_auth`). |
-| `JWT_ALGORITHM` | String | No | `HS256` | Algoritmo de firma digital (`HS256` por defecto). |
-| `JWT_SECRET` | String | Sí | — | Secreto simétrico de alta entropía (mínimo 32 caracteres, compartido con el API Gateway). |
-| `JWT_ACCESS_TOKEN_TTL` | String | No | `15m` | Tiempo de vida del Access Token. |
-| `REFRESH_TOKEN_TTL_DAYS` | Integer | No | `7` | Días de vigencia del Refresh Token (1 a 30). |
-| `RABBITMQ_URL` | String | No | — (vacía = deshabilitado) | URI del broker RabbitMQ. Vacía o sin definir: no se publican eventos y `/health` reporta `rabbitmq: disabled`. Definida pero inaccesible: `/health` responde `degraded`. Ver OPEN-AUTH-007. |
-| `RABBITMQ_STAFF_EXCHANGE`| String | No | `restaurant.staff.events` | Nombre del exchange topic para eventos de personal. |
-| `CORS_ALLOWED_ORIGINS` | String | No | `http://localhost:3000,http://localhost:5173` | Orígenes web autorizados para interactuar con la API. |
+| `DATABASE_URL` | String | Sí¹ | — | Cadena de conexión PostgreSQL (`postgres://user:pass@host:5432/fmat_auth`). Si está definida, tiene prioridad sobre `DB_*`. |
+| `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | String / Integer | Sí¹ | `localhost` / `5432` / `postgres` / `postgres` / `fmat_auth` | Parámetros individuales de conexión, alternativa a `DATABASE_URL`. |
+| `JWT_SECRET` | String | Sí | — | Secreto HS256 de alta entropía (mínimo 32 caracteres), el mismo que usa el API Gateway. |
+| `REFRESH_TOKEN_TTL_DAYS` | Integer | No | `7` | Días de vigencia del Refresh Token (1 a 14; fuera de rango se usa 7). |
+| `CORS_ORIGINS` | String | No | — | Orígenes web adicionales autorizados, separados por coma. Fuera de producción, `localhost`/`127.0.0.1` en cualquier puerto ya están permitidos. |
+| `AUTH_RATE_LIMIT` | Integer | No | `10` | Intentos por minuto e IP en login y recuperación de contraseña. |
+| `AUTH_IDENTIFIER_RATE_LIMIT` | Integer | No | `10` | Intentos por cuenta (correo o Staff ID) dentro de la ventana; al superarlos la cuenta se bloquea temporalmente. |
+| `AUTH_IDENTIFIER_WINDOW_MINUTES` | Integer | No | `15` | Ventana (y duración del bloqueo) en minutos del límite por cuenta. |
+| `COOKIE_SECURE` | Boolean | No | `false` | `true` fuerza el atributo `Secure` en la cookie del refresh token aunque la petición llegue por HTTP. Por HTTPS o con `X-Forwarded-Proto: https` ya se marca `Secure`. |
+| `TRUST_PROXY` | String | No | — (solo el proxy privado inmediato) | Proxies de confianza para leer `X-Forwarded-For`: `false`, número de saltos o lista de IPs/subredes. |
+
+¹ Se requiere `DATABASE_URL` **o** el conjunto `DB_*`.
+
+**Valores fijos en el código (no configurables por entorno):** algoritmo de firma `HS256`, vida del access token `15m` y audiencia `aud = urn:fmat:restaurant` (`src/common/constants/security.constant.ts`).
 
 ---
 
 ## Configuración del API Gateway
 
-El **API Gateway** gestiona la ruta perimetral y requiere acceso a la llave pública para verificar la autenticidad de los tokens:
+El **API Gateway** gestiona la ruta perimetral y valida los tokens con el mismo secreto HS256 que usa Auth:
 
 | Variable | Tipo | Obligatoria | Valor por Defecto | Descripción |
 | :--- | :--- | :--- | :--- | :--- |
-| `KONG_PROXY_PORT` | Integer | No | `8000` | Puerto principal del API Gateway Kong expuesto hacia clientes. |
-| `AUTH_SERVICE_URL` | String | Sí | `http://auth-backend:3000` | URL interna del servicio de autenticación. |
-| `MENU_SERVICE_URL` | String | Sí | `http://menu-backend:8080` | URL interna del servicio de catálogo y menú. |
-| `ORDERS_SERVICE_URL` | String | Sí | `http://orders-backend:8082`| URL interna del servicio de comandas (POS). |
-| `KITCHEN_SERVICE_URL` | String | Sí | `http://kitchen-backend:8086`| URL interna del servicio de cocina (KDS). |
-| `FLOOR_SERVICE_URL` | String | Sí | `http://floor-backend:8085` | URL interna del servicio de sala y reservaciones. |
-| `INVENTORY_SERVICE_URL`| String | Sí | `http://inventory-backend:3000`| URL interna del servicio de almacén e inventario. |
-| `PAYMENTS_SERVICE_URL` | String | Sí | `http://payments-backend:8084`| URL interna del servicio de caja y facturación. |
+| `KONG_PROXY_PORT` | Integer | No | `8000` | Puerto del host donde `docker-compose.yml` publica el proxy de Kong. |
+| `KONG_ADMIN_PORT` | Integer | No | `8001` | Puerto de la Admin API, publicado solo en `127.0.0.1`. |
 | `JWT_SECRET` | String | Sí | — | Secreto HS256 compartido con Auth-Backend para validar firmas en el Gateway. |
-| `JWT_AUDIENCE` | String | No | `urn:fmat:restaurant` | Claim `aud` que exige el plugin `auth-perimeter` en las rutas protegidas. Debe coincidir con `JWT_AUDIENCE` de Auth-Backend. |
-| `RATE_LIMIT_MAX_REQ` | Integer | No | `100` | Límite máximo de peticiones por minuto por dirección IP. |
+| `JWT_AUDIENCE` | String | No | `urn:fmat:restaurant` | Claim `aud` que exige el plugin `auth-perimeter`. Debe coincidir con la audiencia fija de Auth-Backend. |
+| `CORS_ORIGINS` | String | No | `http://localhost:5173,http://localhost:3000` | Orígenes autorizados por el plugin CORS de Kong, separados por coma. |
+| `KONG_TRUSTED_IPS` | String | No | `127.0.0.1` | IPs de proxies cuya cabecera `X-Real-IP` se acepta como IP del cliente (el nginx de Auth-Frontend). |
+| `AUTH_SERVICE_URL` | String | No | `http://host.docker.internal:4000` | URL interna del servicio de autenticación. |
+| `MENU_SERVICE_URL` | String | No | `http://menu-backend:8080` | URL interna del servicio de catálogo y menú. |
+| `ORDERS_SERVICE_URL` | String | No | `http://orders-backend:8082` | URL interna del servicio de comandas (POS). |
+| `KITCHEN_SERVICE_URL` | String | No | `http://kitchen-backend:8086` | URL interna del servicio de cocina (KDS). |
+| `FLOOR_SERVICE_URL` | String | No | `http://floor-backend:8085` | URL interna del servicio de sala y reservaciones. |
+| `INVENTORY_SERVICE_URL` | String | No | `http://inventory-backend:3000` | URL interna del servicio de almacén e inventario. |
+| `PAYMENTS_SERVICE_URL` | String | No | `http://payments-backend:8084` | URL interna del servicio de caja y facturación. |
+
+Los límites de peticiones (rate limiting) no se configuran por variable de entorno: se definen por grupo de rutas en `config/kong.yml` del repositorio API-Gateway.
 
 ---
 
-## Topología y Declaración de Infraestructura en RabbitMQ
+## Mensajería Asíncrona
 
-El equipo de Auth es responsable de declarar y custodiar la topología base del broker de mensajería para el personal.
-
-> **Estado actual (OPEN-AUTH-007):** RabbitMQ es opcional y hoy ningún microservicio consume estos eventos; las colas `sala.staff-sync` y `audit.staff-history` de abajo son la topología **prevista**, no desplegada. Se declaran solo cuando un equipo solicite consumir los eventos.
-
-```mermaid
-flowchart LR
-    Producer["Microservicio Auth<br/>(Publisher)"]
-    Exchange{{"Exchange: restaurant.staff.events<br/>(Type: topic, Durable: true)"}}
-    QueueSala[("Queue: sala.staff-sync<br/>Binding: staff.*")]
-    QueueAudit[("Queue: audit.staff-history<br/>Binding: staff.#")]
-    ConsumerSala["Microservicio Sala / Host<br/>(Sincroniza Meseros)"]
-    ConsumerAudit["Servicio Auditoría<br/>(Registros Históricos)"]
-
-    Producer -->|"Publish: staff.created,<br/>staff.permissions.updated"| Exchange
-    Exchange -->|"Routing match: staff.*"| QueueSala
-    Exchange -->|"Routing match: staff.#"| QueueAudit
-    QueueSala --> ConsumerSala
-    QueueAudit --> ConsumerAudit
-```
-
-### Script de Inicialización de RabbitMQ (`rabbitmq-init.sh`):
-```bash
-#!/bin/sh
-# Declaración de Exchange principal
-rabbitmqadmin declare exchange name=restaurant.staff.events type=topic durable=true
-
-# Declaración de colas operacionales
-rabbitmqadmin declare queue name=sala.staff-sync durable=true
-rabbitmqadmin declare queue name=audit.staff-history durable=true
-
-# Enlace de colas con routing keys
-rabbitmqadmin declare binding source=restaurant.staff.events destination=sala.staff-sync routing_key="staff.*"
-rabbitmqadmin declare binding source=restaurant.staff.events destination=audit.staff-history routing_key="staff.#"
-```
+Auth **no publica eventos de dominio** ni depende de un broker de mensajería: no hay variable `RABBITMQ_URL`, exchanges, colas ni script de inicialización de RabbitMQ que configurar para este servicio. Los servicios que necesiten datos del personal los consultan en `GET /api/v1/staff` (permiso `staff:view`). Ver OPEN-AUTH-007 en `open.md`.

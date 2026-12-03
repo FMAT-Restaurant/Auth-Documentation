@@ -219,13 +219,13 @@ El servicio Auth deberá exponer un endpoint autenticado `GET /api/v1/auth/me` q
 ### REQ-AUTH-015 — Modificación de Roles y Permisos de Personal
 
 **Requisito:**
-El servicio Auth deberá permitir al Administrador actualizar los datos, roles y permisos de cualquier empleado del restaurante desde el expediente lateral, garantizando que conserve al menos un rol activo y publicando el evento `StaffRolesUpdated`.
+El servicio Auth deberá permitir al Administrador actualizar los datos, roles y permisos de cualquier empleado del restaurante desde el expediente lateral, garantizando que conserve al menos un rol activo. El cambio no publica eventos: los servicios consumidores ven los permisos vigentes en el siguiente JWT del empleado.
 
 **Tipo:** Funcional  
 **Fuente:** Operación Administrativa de Turnos y Roles Dinámicos FMAT  
-**Verificación:** Prueba: Actualizar los roles/permisos de un empleado; verificar la actualización en base de datos y la emisión del evento a RabbitMQ.  
+**Verificación:** Prueba: Actualizar los roles/permisos de un empleado; verificar la actualización en base de datos y que el siguiente token emitido refleje los nuevos permisos.  
 **Estado:** Confirmado  
-**Reglas Relacionadas:** BR-AUTH-010, BR-AUTH-011, BR-AUTH-015, INV-AUTH-001  
+**Reglas Relacionadas:** BR-AUTH-010, BR-AUTH-011, INV-AUTH-001  
 
 ---
 
@@ -240,22 +240,22 @@ El servicio Auth deberá permitir al Administrador cambiar el estado operativo d
 **Fuente:** Gestión de Bajas de Personal FMAT  
 **Verificación:** Prueba: Desactivar o eliminar a un empleado activo; comprobar que sus refresh tokens se revoquen y que un intento subsiguiente de login sea rechazado con `401 Unauthorized` o `403 Forbidden`.  
 **Estado:** Confirmado  
-**Reglas Relacionadas:** BR-AUTH-014, BR-AUTH-015  
+**Reglas Relacionadas:** BR-AUTH-014  
 
 ---
 
 <a id="req-auth-017"></a>
 
-### REQ-AUTH-017 — Emisión de Eventos de Dominio en RabbitMQ
+### REQ-AUTH-017 — ~~Emisión de Eventos de Dominio en RabbitMQ~~ (Retirado)
 
 **Requisito:**
-Cuando RabbitMQ esté habilitado (`RABBITMQ_URL` definida), el servicio Auth deberá publicar eventos estructurados bajo especificación CloudEvents ante la creación de personal (`StaffMemberCreated`), cambio de roles (`StaffRolesUpdated`), cambio de estado (`StaffStatusChanged`) y eliminación (`StaffMemberDeleted`), conteniendo el `staffId`, nombre y roles asociados (sin identificadores multi-tenant). Con `RABBITMQ_URL` vacía, el servicio opera normalmente sin publicar eventos.
+*Retirado.* El servicio Auth **no publica eventos de dominio** (`StaffMemberCreated`, `StaffRolesUpdated`, `StaffStatusChanged`, `StaffMemberDeleted`) ni depende de un broker de mensajería. Se conserva el identificador para no romper la trazabilidad. Los servicios que necesiten datos del personal los consultan en `GET /api/v1/staff` (permiso `staff:view`).
 
-**Tipo:** Funcional (opcional)  
-**Fuente:** Integración Asíncrona de Ecosistema FMAT  
-**Verificación:** Prueba: Con `RABBITMQ_URL` definida, crear un miembro del personal y consumir el mensaje desde una cola de prueba; verificar que el payload contenga la lista de roles con el routing key correspondiente. Con `RABBITMQ_URL` vacía, verificar que el alta funciona y que `/health` reporta `rabbitmq: disabled`.  
-**Estado:** Confirmado como opcional (22/11/2026). Sin consumidores actuales; ver OPEN-AUTH-007.  
-**Reglas Relacionadas:** BR-AUTH-015  
+**Tipo:** Funcional (retirado)  
+**Fuente:** Decisión de arquitectura del equipo Auth  
+**Verificación:** Inspección: el código de Auth no contiene clientes AMQP (`amqplib`) ni la variable `RABBITMQ_URL`, y `GET /health` no reporta dependencias de broker.  
+**Estado:** Retirado (02/12/2026) por decisión de arquitectura: Auth no publica eventos de dominio ni depende de RabbitMQ.  
+**Reglas Relacionadas:** BR-AUTH-015 (retirada)  
 
 ---
 
@@ -324,11 +324,11 @@ El servicio Auth deberá permitir únicamente a los usuarios con tipo `ADMIN` ac
 ### REQ-AUTH-022 — Endpoint de Verificación de Salud del Servicio (`/health`)
 
 **Requisito:**
-El servicio Auth deberá exponer un endpoint público `GET /health` que informe el estado de operatividad del microservicio para monitorización y healthchecks de orquestación (Docker, Kubernetes). Respuesta: `{ status: "healthy" | "degraded", timestamp, uptime, dependencies: { rabbitmq: "connected" | "disconnected" | "disabled" } }`, donde `uptime` son los segundos (enteros) desde que arrancó el proceso. El estado es `degraded` solo si RabbitMQ está configurado y no conecta; con RabbitMQ deshabilitado es `healthy`.
+El servicio Auth deberá exponer un endpoint público `GET /health` que informe el estado de operatividad del microservicio para monitorización y healthchecks de orquestación (Docker, Kubernetes). Respuesta: `{ status: "healthy", timestamp, uptime }`, donde `uptime` son los segundos (enteros) desde que arrancó el proceso. Auth no depende de un broker de mensajería, por lo que la respuesta no incluye `dependencies`.
 
 **Tipo:** No Funcional / Operacional  
 **Fuente:** Requisitos de Observabilidad FMAT  
-**Verificación:** Prueba: Realizar una petición `GET /health`; comprobar respuesta HTTP 200 con `status: "healthy"`. Con `RABBITMQ_URL` vacía, comprobar `dependencies.rabbitmq: "disabled"`; con una URL inaccesible, comprobar `status: "degraded"`.  
+**Verificación:** Prueba: Realizar una petición `GET /health`; comprobar respuesta HTTP 200 con `status: "healthy"`, `timestamp` ISO-8601, `uptime` entero y sin la propiedad `dependencies`.  
 **Estado:** Confirmado  
 **Reglas Relacionadas:** N/A  
 

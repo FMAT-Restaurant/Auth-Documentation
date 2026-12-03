@@ -2,7 +2,9 @@
 
 ## Diagrama de Contenedores y Flujo Perimetral
 
-La solución articula tres elementos técnicos bajo la responsabilidad directa del equipo de **Auth**: el servicio de **Autenticación y Autorización (Auth MS)**, el **API Gateway** y el broker de mensajería **RabbitMQ**.
+La solución articula dos elementos técnicos bajo la responsabilidad directa del equipo de **Auth**: el servicio de **Autenticación y Autorización (Auth MS)** y el **API Gateway**.
+
+> **Auth no publica eventos de dominio.** El servicio no depende de un broker de mensajería (RabbitMQ) ni emite eventos asíncronos. Los servicios que necesiten datos del personal los consultan por HTTP en `GET /api/v1/staff` (PBAC), y la identidad del usuario llega en cada petición a través del JWT y las cabeceras `X-User-*` que inyecta el Gateway.
 
 ```mermaid
 flowchart TD
@@ -24,9 +26,8 @@ flowchart TD
         BillingMS["Servicio Billing"]
     end
 
-    subgraph Infraestructura["Persistencia y Mensajería"]
+    subgraph Infraestructura["Persistencia"]
         AuthDB[("Base de Datos Auth<br/>(PostgreSQL)")]
-        RabbitMQ{{"RabbitMQ Broker<br/>Exchange: restaurant.staff.events"}}
     end
 
     AdminApp -->|"HTTPS (JSON REST)"| Gateway
@@ -40,8 +41,6 @@ flowchart TD
     Gateway -->|"/api/v1/billing/* con X-User-Permissions"| BillingMS
 
     AuthMS <--> AuthDB
-    AuthMS -.->|"Publicación de eventos de dominio"| RabbitMQ
-    RabbitMQ -.->|"Consumo asíncrono (personal de piso)"| SalaMS
 ```
 
 ---
@@ -220,47 +219,10 @@ sequenceDiagram
 
 ---
 
-## Integración con RabbitMQ (Eventos de Personal)
+## Sin Eventos de Dominio (Decisión de Arquitectura)
 
-El servicio Auth actúa como productor de eventos para notificar al clúster de cambios relevantes en el personal y sus facultades operacionales.
+El servicio Auth **no publica eventos** ni depende de un broker de mensajería. Versiones anteriores de este documento describían un exchange `restaurant.staff.events` en RabbitMQ con eventos `staff.created`, `staff.roles.updated`, `staff.status.changed` y `staff.deleted`; esa integración se **retiró** porque ningún microservicio la consumía y añadía una dependencia de infraestructura sin uso.
 
-> **Integración opcional (OPEN-AUTH-007).** RabbitMQ solo se usa si `RABBITMQ_URL` está configurada. Hoy ningún microservicio consume estos eventos (Sala no consume eventos externos), así que en los entornos actuales puede estar deshabilitado; en ese caso `GET /health` reporta `rabbitmq: disabled`. Los servicios que necesiten datos del personal pueden consultar `GET /api/v1/staff` por PBAC.
-
-### Topología de Mensajería:
-- **Exchange:** `restaurant.staff.events` (Tipo `topic`, durable).
-- **Routing Keys:**
-  - `staff.created`: Emitido cuando el gerente da de alta un nuevo empleado con su etiqueta y permisos.
-  - `staff.roles.updated`: Emitido al modificar los roles de un empleado.
-  - `staff.status.changed`: Emitido al activar o desactivar un perfil de personal.
-  - `staff.deleted`: Emitido al eliminar a un empleado.
-
-### Ejemplo de Evento: `StaffMemberCreated`
-```json
-{
-  "specversion": "1.0",
-  "type": "urn:fmat:event:staff:member-created",
-  "source": "urn:fmat:service:auth",
-  "id": "evt_7f1c4e92-31d8-4fbb-b2d9-11c2a048a120",
-  "time": "2026-09-25T00:30:00Z",
-  "datacontenttype": "application/json",
-  "data": {
-    "userId": "usr_9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-    "staffId": "E000104",
-    "firstName": "Juan",
-    "lastName": "Pérez",
-    "roleLabel": "Líder de inventario",
-    "permissions": [
-      "inventory:view",
-      "inventory:ingredients:create",
-      "inventory:ingredients:update",
-      "inventory:ingredients:delete",
-      "inventory:stock:update_status",
-      "inventory:stock:adjust"
-    ],
-    "isActive": true
-  }
-}
-```
-
-### Consumo en Microservicio `Sala`:
-- El servicio Sala mantiene una cola enlazada a `staff.*`. Al recibir eventos de personal, evalúa la presencia del permiso `orders:create` (o permisos de atención de comensales). Si el empleado cuenta con dicha capacidad, Sala lo incluye en la tabla de personal disponible para atender mesas, desacoplando completamente la lógica interna de nombres y títulos de puesto.
+- **Consulta de personal:** los servicios que necesiten la lista de empleados (por ejemplo, Sala para saber quién puede atender mesas) la obtienen con `GET /api/v1/staff`, autorizados por PBAC (`staff:view`).
+- **Identidad en cada petición:** el `staffId`, los roles y los permisos del usuario llegan a cada microservicio en las cabeceras `X-User-*` que inyecta el API Gateway tras validar el JWT.
+- **Salud del servicio:** `GET /health` solo reporta el estado del propio servicio (`status`, `timestamp`, `uptime`); no incluye dependencias de broker.
