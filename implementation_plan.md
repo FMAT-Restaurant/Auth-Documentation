@@ -3,7 +3,7 @@
 
 Este documento establece la estrategia y propuesta técnica para la definición y formalización del microservicio **Auth** (Autenticación, Autorización y Gestión de Personal) del ecosistema **FMAT-Restaurant**, siguiendo las normas metodológicas de la asignatura *Verificación y Validación* de la Facultad de Matemáticas (UADY).
 
-Adicionalmente, se contemplan las responsabilidades cruzadas asignadas al equipo: el **API Gateway** (validación perimetral de credenciales y propagación de permisos granulares) y la **Cola de Eventos / RabbitMQ** (emisión de eventos de dominio como `StaffMemberCreated` y `StaffPermissionsUpdated` para alimentar a microservicios como Sala/Host e Inventario).
+Adicionalmente, se contempla la responsabilidad cruzada asignada al equipo: el **API Gateway** (validación perimetral de credenciales y propagación de permisos granulares). Auth **no publica eventos de dominio** ni depende de RabbitMQ: la integración de eventos de personal prevista originalmente se retiró el 02/12/2026 (ver OPEN-AUTH-007 en `output/ers/open.md`).
 
 ---
 
@@ -29,10 +29,6 @@ flowchart TD
         BillingMS["Microservicio Billing"]
     end
 
-    subgraph Broker["RabbitMQ (Responsabilidad Equipo Auth)"]
-        EventBus["RabbitMQ Exchange<br/>(Topic: restaurant.staff.events)"]
-    end
-
     WebAdmin --> Gateway
     WebStaff --> Gateway
 
@@ -42,9 +38,6 @@ flowchart TD
     Gateway -->|"/api/v1/inventory/* con X-User-Permissions"| InventoryMS
     Gateway -->|"/api/v1/sala/* con X-User-Permissions"| SalaMS
     Gateway -->|"/api/v1/billing/* con X-User-Permissions"| BillingMS
-
-    AuthMS -.->|"Eventos: StaffMemberCreated,<br/>StaffPermissionsUpdated"| EventBus
-    EventBus -.->|"Cola: sala.staff-sync<br/>(Personal con orders:create)"| SalaMS
 ```
 
 ### 1. Modelo de Identidad y Cuentas
@@ -82,7 +75,7 @@ Se adopta la convención formalizada `^[A-Z][0-9]{6}$`:
 
 > [!IMPORTANT]
 > **Integración entre Auth, Sala y Host:**
-> En lugar de filtrar por un enum estático `MESERO`, el microservicio **Sala/Host** consume el evento RabbitMQ `StaffMemberCreated` / `StaffPermissionsUpdated` y proyecta a los empleados que posean el permiso `orders:create` (o facultad de atención de comensales).
+> En lugar de filtrar por un enum estático `MESERO`, el microservicio **Sala/Host** consulta `GET /api/v1/staff` (permiso `staff:view`) y filtra a los empleados que posean el permiso `orders:create` (o facultad de atención de comensales).
 
 > [!WARNING]
 > **Mecanismo de Forzado de Cambio de Contraseña:**

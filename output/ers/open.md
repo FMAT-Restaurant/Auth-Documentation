@@ -1,6 +1,6 @@
 # Decisiones Abiertas, Supuestos y Extensiones Futuras (Auth)
 
-Este documento registra los puntos de diseño complementarios, supuestos operativos, directrices de arquitectura para la implementación y la especificación del sistema de diseño visual del microservicio **Auth**, del **API Gateway** y del esquema de eventos en **RabbitMQ**.
+Este documento registra los puntos de diseño complementarios, supuestos operativos, directrices de arquitectura para la implementación y la especificación del sistema de diseño visual del microservicio **Auth**, y del **API Gateway**. Auth no publica eventos de dominio (ver OPEN-AUTH-007).
 
 ---
 
@@ -36,13 +36,12 @@ Este documento registra los puntos de diseño complementarios, supuestos operati
 A partir del análisis crítico de dependencias entre los equipos del salón, se establecen las siguientes directrices operativas:
 
 ### GUIDE-AUTH-001 — Entorno de Desarrollo Local Unificado (`docker-compose.yml`)
-- **Problema:** El equipo de Auth es responsable de Auth MS, API Gateway y RabbitMQ. Si los demás equipos no pueden levantar estos servicios fácilmente, el equipo de Auth se convertirá en un cuello de botella para todo el salón.
+- **Problema:** El equipo de Auth es responsable de Auth MS y del API Gateway. Si los demás equipos no pueden levantar estos servicios fácilmente, el equipo de Auth se convertirá en un cuello de botella para todo el salón.
 - **Directriz:** Proveer un archivo `docker-compose.yml` en la raíz de la documentación/infraestructura que levante con un solo comando:
   1. Base de datos PostgreSQL para Auth con script de inicialización (`seed.sql`).
-  2. RabbitMQ con el exchange `restaurant.staff.events` y colas declaradas.
-  3. Microservicio Auth-Backend preconfigurado.
-  4. API Gateway enrutando peticiones locales.
-  5. Datos semilla (Seed): Un restaurante de prueba (`Restaurante Demo FMAT`), una cuenta de Administrador lista (`admin@fmat.edu.mx` / `Admin123!`) y cuentas de personal iniciales con contraseñas conocidas.
+  2. Microservicio Auth-Backend preconfigurado.
+  3. API Gateway enrutando peticiones locales.
+  4. Datos semilla (Seed): Un restaurante de prueba (`Restaurante Demo FMAT`), una cuenta de Administrador lista (`admin@fmat.edu.mx` / `Admin123!`) y cuentas de personal iniciales con contraseñas conocidas.
 
 ### GUIDE-AUTH-002 — Modo Mock / Bypass en API Gateway para DX
 - **Problema:** En fases tempranas, los equipos de Menú, Inventario o Sala pueden requerir probar sus microservicios sin que el servicio de Auth esté necesariamente corriendo en sus máquinas.
@@ -52,10 +51,8 @@ A partir del análisis crítico de dependencias entre los equipos del salón, se
 - **Problema:** Al utilizar PBAC con permisos granulares (`<servicio>:<recurso>:<accion>`), si un empleado polivalente recibe decenas de permisos, el tamaño del JWT puede exceder los límites de cabeceras HTTP de proxies inversos (error HTTP 431).
 - **Directriz:** Mantener identificadores de permisos canónicos y concisos. Si el catálogo crece a más de 30 permisos por usuario, se utilizarán alias compactados en el JWT o comodines de nivel de servicio (`inventory:*` para usuarios con todos los permisos del módulo).
 
-### GUIDE-AUTH-004 — Estabilidad y Congelamiento de Contratos de Eventos
-- **Problema:** Modificaciones intempestivas en los nombres de las colas o payloads de RabbitMQ rompen los consumidores dependientes de otros equipos (como la sincronización de meseros en Sala).
-- **Directriz:** El exchange `restaurant.staff.events` y los eventos `staff.created`, `staff.roles.updated`, `staff.status.changed` y `staff.deleted` se mantendrán estrictamente versionados y comunicados en el repositorio central `Documentation`.
-- **Nota (22/11/2026):** Hoy ningún microservicio consume estos eventos y RabbitMQ es opcional en Auth. Ver [OPEN-AUTH-007](#open-auth-007--rabbitmq-opcional-en-auth-eventos-de-personal-sin-consumidores).
+### GUIDE-AUTH-004 — ~~Estabilidad y Congelamiento de Contratos de Eventos~~ (Retirada)
+- **Estado:** Retirada (02/12/2026). Auth no publica eventos de dominio, así que no hay contratos de eventos que congelar. El contrato estable de Auth hacia otros equipos es su API HTTP (`/api/v1/auth/*`, `/api/v1/staff`) y los claims del JWT. Ver [OPEN-AUTH-007](#open-auth-007--eventos-de-personal-retirados-de-auth).
 
 ---
 
@@ -115,14 +112,12 @@ A partir del análisis crítico de dependencias entre los equipos del salón, se
 
 ---
 
-### OPEN-AUTH-007 — RabbitMQ opcional en Auth: eventos de personal sin consumidores
-- **Contexto (22/11/2026):** Auth publica `staff.created`, `staff.roles.updated`, `staff.status.changed` y `staff.deleted` en el exchange `restaurant.staff.events`, pero una búsqueda en todos los repositorios de la organización no encontró ningún consumidor. La arquitectura de Sala (`Floor-Module/agents/ARCHITECTURE.md`) indica que Sala no consume eventos externos, y desde Auth-Backend #28 los demás servicios pueden consultar `GET /api/v1/staff` por PBAC para obtener al personal. Mantener el broker obligatorio solo generaba errores en el arranque y un `/health` en `degraded`.
-- **Decisión:** RabbitMQ pasa a ser **opcional** en Auth. Se conserva el código de publicación por si algún equipo necesita los eventos más adelante:
-  - `RABBITMQ_URL` vacía o sin definir: Auth no se conecta, no publica eventos ni registra errores, y `GET /health` responde `status: healthy` con `dependencies.rabbitmq: disabled`.
-  - `RABBITMQ_URL` definida: Auth publica los eventos. Si el broker no está disponible, `/health` responde `degraded` con `rabbitmq: disconnected` y en producción se registra como error.
-- **Para consumir los eventos:** el equipo interesado lo comunica al equipo de Auth, que configura `RABBITMQ_URL` en el entorno compartido y declara la cola correspondiente (ver `configuration.md`).
-- **Alternativa descartada por ahora:** eliminar por completo los eventos y la dependencia `amqplib`. Se reconsiderará si ningún equipo los solicita.
-- **Estado:** Implementado (`feat/rabbitmq-opcional` en Auth-Backend).
+### OPEN-AUTH-007 — Eventos de personal retirados de Auth
+- **Contexto (22/11/2026):** Auth publicaba `staff.created`, `staff.roles.updated`, `staff.status.changed` y `staff.deleted` en el exchange `restaurant.staff.events`, pero una búsqueda en todos los repositorios de la organización no encontró ningún consumidor. La arquitectura de Sala (`Floor-Module/agents/ARCHITECTURE.md`) indica que Sala no consume eventos externos, y desde Auth-Backend #28 los demás servicios pueden consultar `GET /api/v1/staff` por PBAC para obtener al personal. Primero se hizo opcional (`feat/rabbitmq-opcional`).
+- **Decisión (02/12/2026):** Auth **no publica eventos de dominio**. Se eliminaron el módulo de eventos, la dependencia `amqplib`, la variable `RABBITMQ_URL` y el campo `dependencies` de `GET /health`, que ahora responde `{ status: "healthy", timestamp, uptime }`.
+- **Requisitos afectados (retirados, se conservan los IDs para la trazabilidad):** REQ-AUTH-017, BR-AUTH-015, NFR-AUTH-AVAIL-002 y GUIDE-AUTH-004.
+- **Si un equipo necesita datos del personal:** los consulta en `GET /api/v1/staff` (permiso `staff:view`) a través del API Gateway.
+- **Estado:** Cerrado (`chore/quitar-eventos-rabbitmq` en Auth-Backend).
 
 ---
 

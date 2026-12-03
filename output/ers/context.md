@@ -19,7 +19,7 @@ En consecuencia, las responsabilidades de Auth abarcan:
 - **Gestión de contraseñas temporales y forzado de primer ingreso:** Proveer contraseñas de primer uso generadas por el sistema y forzar la transición a contraseña personal en el primer inicio de sesión mediante contención operativa perimetral.
 - **Autorización híbrida por roles dinámicos y permisos granulares (RBAC + PBAC):** Definición de roles del sistema (`HOST`, `ALMACENISTA`, `MESERO`, `CHEF_MASTER`, `GESTOR_MENU`, `CAJERO`) y creación libre de roles personalizados basados en el catálogo transversal de permisos operacionales (`inventory:*`, `orders:*`, `menu:*`, `kitchen:*`, `sala:*`, `billing:*`, `staff:*`).
 - **Emisión e invalidación de tokens de acceso:** Generación de JSON Web Tokens (JWT) firmados digitalmente (HS256) que portan la identidad, los roles vigentes, los permisos granulares y el estado de cambio de contraseña, permitiendo la validación descentralizada en el API Gateway y otros servicios.
-- **Publicación de eventos operacionales de personal:** Difusión asíncrona mediante RabbitMQ de eventos de dominio (`StaffMemberCreated`, `StaffRolesUpdated`, `StaffStatusChanged`) para la alimentación de proyecciones dependientes en microservicios consumidores. **Opcional:** solo cuando `RABBITMQ_URL` está configurada; hoy ningún microservicio los consume (ver OPEN-AUTH-007).
+- **Sin eventos de dominio:** Auth **no publica eventos** ni depende de un broker de mensajería (RabbitMQ). Los consumidores que necesiten datos del personal los consultan por HTTP en `GET /api/v1/staff` (permiso `staff:view`); la identidad del usuario viaja en el JWT y en las cabeceras `X-User-*` del Gateway.
 
 ---
 
@@ -38,16 +38,12 @@ flowchart TD
     end
 
     subgraph Dominio_Operativo["BOUNDED CONTEXTS OPERACIONALES"]
-        Sala["Servicio Sala / Host<br/>(Proyección de Personal de servicio,<br/>mesas y comensales)"]
+        Sala["Servicio Sala / Host<br/>(Personal de servicio,<br/>mesas y comensales)"]
         Orders["Servicio Orders (POS)<br/>(Comandas por personal autorizado)"]
         Kitchen["Servicio Kitchen (KDS)<br/>(Despacho y preparación en cocina)"]
         Menu["Servicio Menu<br/>(Catálogo comercial y precios)"]
         Inventory["Servicio Inventory<br/>(Existencias, ingredientes y stock)"]
         Billing["Servicio Billing & Payments<br/>(Cuentas y cobro)"]
-    end
-
-    subgraph Mensajeria["BROKER DE EVENTOS (RABBITMQ)"]
-        Rabbit["Exchange: restaurant.staff.events"]
     end
 
     AuthService -->|"Emite tokens firmados"| Gateway
@@ -56,16 +52,13 @@ flowchart TD
     Gateway -->|"Valida y propaga permisos"| Menu
     Gateway -->|"Valida y propaga permisos"| Inventory
     Gateway -->|"Valida y propaga permisos"| Billing
-
-    AuthService -.->|"Publica StaffMemberCreated / Updated"| Rabbit
-    Rabbit -.->|"Cola: sala.staff-sync"| Sala
 ```
 
 ### Principios Fundamentales de Aislamiento y Ownership
 
 1. **Auth es la autoridad exclusiva sobre identidades, etiquetas y permisos:** Ningún otro microservicio (Menu, Orders, Inventory, Sala, Billing) almacena contraseñas, valida credenciales de login ni altera la asignación de permisos de un empleado.
 2. **Desacoplamiento de nombres y datos operativos:** Microservicios como `Orders` o `Sala` registran el `staffId` (`XYYYYYY`) como una referencia opaca en sus registros (ejemplo: `waiterId: "M000102"` en una comanda, o `hostId: "H000045"` al asignar una mesa).
-3. **Proyección de Personal de Servicio en Sala:** El microservicio `Sala` requiere conocer la lista de empleados facultados para atender comensales. Esta necesidad se satisface mediante **proyecciones eventuales** alimentadas por eventos emitidos por Auth (`StaffMemberCreated`, `StaffRolesUpdated`), filtrando a los empleados que posean el rol/permiso correspondiente, sin llamadas HTTP síncronas bloqueantes entre Sala y Auth.
+3. **Personal de Servicio en Sala:** El microservicio `Sala` requiere conocer la lista de empleados facultados para atender comensales. La obtiene consultando `GET /api/v1/staff` a través del API Gateway (autorizado por PBAC con `staff:view`) y filtra a los empleados que posean el rol/permiso correspondiente. Auth no emite eventos para alimentar proyecciones en otros servicios.
 4. **Verificación Perimetral en API Gateway:** Los microservicios internos no repiten la autenticación criptográfica pesada en cada endpoint; el API Gateway verifica el token JWT emitido por Auth y despacha a la red interna cabeceras de contexto sanitizadas:
    - `X-User-Id`: Identificador único de usuario (UUID).
    - `X-Staff-Id`: Identificador estructurado `XYYYYYY` (o `ADMIN` para gerentes).

@@ -1,6 +1,6 @@
 # Requisitos No Funcionales del Servicio Auth
 
-Los requisitos no funcionales definen los atributos de calidad, seguridad perimetral, rendimiento y confiabilidad que debe cumplir el servicio **Auth** y sus componentes satélites (**API Gateway** y **RabbitMQ**).
+Los requisitos no funcionales definen los atributos de calidad, seguridad perimetral, rendimiento y confiabilidad que debe cumplir el servicio **Auth** y su componente satélite (**API Gateway**). Auth no publica eventos ni depende de un broker de mensajería.
 
 ---
 
@@ -110,15 +110,15 @@ El API Gateway deberá ser capaz de validar y autorizar peticiones hacia microse
 
 <a id="nfr-auth-avail-002"></a>
 
-### NFR-AUTH-AVAIL-002 — Persistencia y Garantía de Entrega de Eventos en RabbitMQ
+### NFR-AUTH-AVAIL-002 — ~~Persistencia y Garantía de Entrega de Eventos en RabbitMQ~~ (Retirado)
 
 **Requisito:**
-Cuando RabbitMQ esté habilitado en Auth (`RABBITMQ_URL` definida; ver OPEN-AUTH-007), el exchange `restaurant.staff.events` y las colas vinculadas deberán estar declaradas como durables (`durable: true`), y los mensajes emitidos por Auth deberán contar con modo de entrega persistente (`delivery_mode: 2`) para evitar pérdida de eventos de personal ante reinicios del broker.
+*Retirado.* Auth no publica eventos de dominio ni declara exchanges o colas en RabbitMQ, por lo que no aplica la garantía de entrega de mensajes. Se conserva el identificador para no romper la trazabilidad.
 
-**Tipo:** No Funcional / Confiabilidad  
-**Fuente:** Guía de Confiabilidad de Integración FMAT Restaurant  
-**Verificación:** Inspección: Comprobar en la consola de RabbitMQ la configuración de durabilidad del exchange y de los mensajes en tránsito.  
-**Estado:** Confirmado  
+**Tipo:** No Funcional / Confiabilidad (retirado)  
+**Fuente:** Decisión de arquitectura del equipo Auth  
+**Verificación:** No aplica.  
+**Estado:** Retirado (02/12/2026) por decisión de arquitectura: Auth no publica eventos de dominio ni depende de RabbitMQ.  
 
 ---
 
